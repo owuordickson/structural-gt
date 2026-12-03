@@ -376,10 +376,11 @@ class MainController(BaseController):
             self.imageChangedSignal.emit()
 
     def cleanup_workers(self):
-        """Stop all persistent workers before app exit."""
+        """Stop synthesis and persistent workers before app exit."""
         self.showAlertSignal.emit(
             "Important Alert", "Please wait as we safely close the app..."
         )
+        self.synth_ctrl.close_bundled_synthesis()
         for worker in [self._gt_worker, self._ai_worker, self._hist_worker]:
             if worker:
                 worker.stop()

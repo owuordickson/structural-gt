@@ -158,7 +158,14 @@ Extract a graph first and the button hands it straight over: the network travels
 
 Point it at other inputs there and change your mind, and a button in its Input card puts the extracted network back. Open it with no graph extracted and it starts empty, ready for whatever inputs you choose there.
 
-NetworkSynth is a separate program, and this application finds it either as an installed package or as a checkout.
+**Windows standalone build.** The synthesis button starts NetworkSynth from `StructuralGT.exe` and defaults to `Documents\StructuralGT\NetworkSynth` for output. To build it, install the tested NetworkSynth release into the PyInstaller environment and rebuild from the Windows spec.
+
+```powershell
+.\.venv_gt\Scripts\python.exe -m pip install "networksynth[sweep] @ git+https://github.com/WilliamLuminary/NetworkSynth.git@df5c8c98daf6a932c6532399231f90531d12fdf0"
+.\.venv_gt\Scripts\python.exe -m PyInstaller .\StructuralGT-Win.spec
+```
+
+**Python installs and source checkouts.** StructuralGT finds NetworkSynth either as an installed package or as a checkout.
 
 **Install the package.** Nothing to configure afterwards, and it works the same on every platform:
 

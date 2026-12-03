@@ -5,9 +5,10 @@ Pyside6 (GUI components) controller class for network synthesis.
 
 import os
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Slot
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QStandardPaths, Slot
 
 from ...utils.config_loader import load_synthesis_configs
 from ...utils.sgt_utils import ProgressData, verify_path
@@ -74,11 +75,9 @@ class SynthesisController(QObject):
     """
     Opens NetworkSynth, which generates synthetic networks modelled on an extracted graph.
 
-    NetworkSynth is a separate program, run by this application's own interpreter, found
-    either as an installed package or as a checkout whose src/ goes on PYTHONPATH. The two
-    never import each other: NetworkSynth starts worker processes of its own and pins thread
-    counts at import, neither of which belongs inside a Qt application. The user picks the
-    inputs in NetworkSynth's own window, and it writes its results to the folder chosen there.
+    The Windows bundle starts NetworkSynth in another instance of StructuralGT.exe.
+    Source installs use a Python interpreter and either an installed package or a checkout.
+    The separate process isolates NetworkSynth's workers and thread settings.
     """
 
     def __init__(self, controller_obj, parent: QObject | None = None):
@@ -87,25 +86,26 @@ class SynthesisController(QObject):
         self._process: QProcess | None = None
 
         configs = load_synthesis_configs()
-        self._repo_dir = configs["repo_dir"] or self._submodule_dir()
+        self._bundled = (
+            getattr(sys, "frozen", False)
+            and not any(configs.values())
+            and (spec := find_spec("networksynth")) is not None
+            and spec.origin is not None
+        )
+        self._repo_dir = configs["repo_dir"]
+        if not self._bundled and not self._repo_dir:
+            self._repo_dir = self._submodule_dir()
         self._interpreter = configs["python_interpreter"] or self._resolve_interpreter()
-        self._installed = False
+        self._installed = self._bundled
 
     @staticmethod
     def _submodule_dir() -> str:
-        """The bundled checkout, when there is one."""
+        """The NetworkSynth checkout, when there is one."""
         return str(DEFAULT_REPO_DIR) if DEFAULT_REPO_DIR.is_dir() else ""
 
     def _resolve_interpreter(self) -> str:
-        """The interpreter to run NetworkSynth with, or an empty string when there is none.
-
-        NetworkSynth needs the same Python 3.14 this application does and pins every
-        dependency they share to the same version, so a source checkout runs it with our
-        own interpreter. A frozen sys.executable is this application, not a Python, and
-        would relaunch StructuralGT instead, so a frozen build falls back to a virtual
-        environment inside the checkout.
-        """
-        if not getattr(sys, "frozen", False):
+        """Find the bundled launcher, source interpreter, or checkout virtualenv."""
+        if self._bundled or not getattr(sys, "frozen", False):
             return sys.executable
         if self._repo_dir == "":
             return ""
@@ -164,7 +164,7 @@ class SynthesisController(QObject):
         """Why NetworkSynth cannot start now, or an empty string. Asks the interpreter each
         time, so a package installed since the last attempt is seen without a restart."""
         reason = self.unavailable_reason()
-        if reason != "":
+        if reason or self._bundled:
             return reason
         self._installed = self._is_installed()
         if not self._installed:
@@ -268,6 +268,13 @@ class SynthesisController(QObject):
 
         graph, image = self._extracted_graph()
         arguments = ["-m", ENTRY_MODULE]
+        if self._bundled:
+            # Keep results outside PyInstaller's temporary extraction directory.
+            documents = QStandardPaths.writableLocation(
+                QStandardPaths.StandardLocation.DocumentsLocation
+            )
+            output = Path(documents) / "StructuralGT" / "NetworkSynth"
+            arguments += ["--output-dir", str(output)]
         handover = b""
         if graph is not None and graph.number_of_nodes() > 0:
             handover = self._as_graphml(graph)
@@ -289,6 +296,36 @@ class SynthesisController(QObject):
             self._process.closeWriteChannel()
         opened = "Opening the synthesis window with the extracted network..."
         self._report("info", opened if handover else "Opening the synthesis window...")
+
+    def close_bundled_synthesis(self) -> None:
+        """Stop synthesis before PyInstaller removes the shared bundle."""
+        process = self._process
+        if (
+            not self._bundled
+            or process is None
+            or process.state() == QProcess.ProcessState.NotRunning
+        ):
+            return
+
+        from psutil import NoSuchProcess, Process, wait_procs
+
+        workers = []
+        if process_id := process.processId():
+            try:
+                workers = Process(process_id).children(recursive=True)
+            except NoSuchProcess:
+                pass
+
+        process.terminate()
+        if not process.waitForFinished(2_000):
+            process.kill()
+            process.waitForFinished(1_000)
+        for worker in reversed(workers):
+            try:
+                worker.terminate()
+            except NoSuchProcess:
+                pass
+        wait_procs(workers, timeout=2)
 
     def handle_synthesis_finished(self, exit_code: int, exit_status) -> None:
         """Report how NetworkSynth ended, with its own last words when it ended badly."""

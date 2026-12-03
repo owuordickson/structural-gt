@@ -4,10 +4,23 @@
 A launcher for executing the application as a Window app or a Terminal app.
 """
 
+import sys
 from multiprocessing import freeze_support
-
-from sgtlib.entrypoints import main_gui
 
 if __name__ == "__main__":
     freeze_support()
-    main_gui()
+    # NetworkSynth launches its GUI and workers with "sys.executable -m ...".
+    if sys.argv[1:3] in (
+        ["-m", "networksynth.gui_app"],
+        ["-m", "networksynth.gui_preview"],
+        ["-m", "networksynth.gui_run"],
+    ):
+        from runpy import run_module
+
+        module = sys.argv[2]
+        del sys.argv[1:3]
+        run_module(module, run_name="__main__", alter_sys=True)
+    else:
+        from sgtlib.entrypoints import main_gui
+
+        main_gui()
