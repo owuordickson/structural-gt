@@ -19,6 +19,10 @@ if __name__ == "__main__":
 
         module = sys.argv[2]
         del sys.argv[1:3]
+        if sys.platform == "win32" and module == "networksynth.gui_run":
+            from sgtlib.utils.windows_job import contain_current_process_tree
+
+            contain_current_process_tree()
         run_module(module, run_name="__main__", alter_sys=True)
     else:
         from sgtlib.entrypoints import main_gui
